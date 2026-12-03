@@ -1,0 +1,6 @@
+{
+  "name": "Sky Drop",
+  "description": "A crisp, responsive 2D arcade drop game — catch falling stars and gems while dodging hazards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
