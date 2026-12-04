@@ -24,6 +24,8 @@ import {
   HazardItemIcon,
   StarItemIcon,
 } from './components/ItemIcons';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import {
   createWorld,
   getHudSnapshot,
@@ -638,6 +640,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <PWAInstallButton />
             <button
               type="button"
               onClick={() => {
@@ -1570,6 +1573,7 @@ export default function App() {
           </aside>
         </div>
       </main>
+      <OfflineIndicator />
     </div>
   );
 }

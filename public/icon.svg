@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="skyBg" cx="50%" cy="35%" r="75%">
+      <stop offset="0%" stop-color="#1A2B56" />
+      <stop offset="65%" stop-color="#0D1733" />
+      <stop offset="100%" stop-color="#091024" />
+    </radialGradient>
+    <radialGradient id="starGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FBBF24" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#FBBF24" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="starFill" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FDE68A" />
+      <stop offset="55%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#D97706" />
+    </linearGradient>
+    <linearGradient id="paddleFill" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FBBF24" />
+      <stop offset="100%" stop-color="#D97706" />
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="108" fill="url(#skyBg)" />
+
+  <!-- Subtle background stars -->
+  <circle cx="96" cy="112" r="5" fill="#94A3B8" opacity="0.55" />
+  <circle cx="412" cy="100" r="6" fill="#94A3B8" opacity="0.5" />
+  <circle cx="430" cy="240" r="4" fill="#94A3B8" opacity="0.45" />
+  <circle cx="84" cy="272" r="4.5" fill="#94A3B8" opacity="0.45" />
+  <circle cx="152" cy="76" r="3" fill="#CBD5E1" opacity="0.4" />
+
+  <!-- Emerald Gem accent -->
+  <polygon
+    points="372,124 402,160 372,196 342,160"
+    fill="#34D399"
+    stroke="#A7F3D0"
+    stroke-width="5"
+    stroke-linejoin="round"
+  />
+
+  <!-- Center Star glow -->
+  <circle cx="240" cy="212" r="128" fill="url(#starGlow)" />
+
+  <!-- Primary Golden Star -->
+  <polygon
+    points="240,94 271,164 348,172 289,224 306,298 240,259 174,298 191,224 132,172 209,164"
+    fill="url(#starFill)"
+    stroke="#FEF3C7"
+    stroke-width="6"
+    stroke-linejoin="round"
+  />
+
+  <!-- Catcher Paddle Tray -->
+  <rect
+    x="108"
+    y="356"
+    width="296"
+    height="44"
+    rx="22"
+    fill="url(#paddleFill)"
+    stroke="#FDE68A"
+    stroke-width="5"
+  />
+  <rect
+    x="146"
+    y="366"
+    width="220"
+    height="8"
+    rx="4"
+    fill="#FEF3C7"
+    opacity="0.7"
+  />
+</svg>
