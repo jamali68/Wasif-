@@ -4,12 +4,14 @@ import {
   Check,
   Heart,
   Lock,
+  Magnet,
   Medal,
   Pause,
   Pencil,
   Play,
   Plus,
   RotateCcw,
+  Shield,
   SkipForward,
   Trash2,
   Trophy,
@@ -23,14 +25,19 @@ import {
   GemItemIcon,
   HazardItemIcon,
   StarItemIcon,
+  WasifPowerIcon,
+  WasifSuperPowerIcon,
 } from './components/ItemIcons';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { SplashScreen } from './components/SplashScreen';
 import {
   createWorld,
   getHudSnapshot,
   resizeWorld,
   stepWorld,
+  WASIF_POWER_DURATION,
+  WASIF_SUPER_POWER_DURATION,
   WORLD_HEIGHT,
   WORLD_WIDTH,
 } from './game/engine';
@@ -110,6 +117,7 @@ const DIFFICULTIES: Array<{
 ];
 
 export default function App() {
+  const [showSplash, setShowSplash] = useState<boolean>(true);
   const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
   const [difficulty, setDifficulty] = useState<Difficulty>('STANDARD');
   const [muted, setMuted] = useState<boolean>(false);
@@ -350,8 +358,18 @@ export default function App() {
           soundEngine.playCatch(events.comboCount, true);
         } else if (events.caughtKind === 'crown') {
           soundEngine.playCrown();
-        } else if (events.caughtKind === 'hazard') {
+        } else if (events.caughtKind === 'hazard' && !events.blockedHazard) {
           soundEngine.playHazard();
+        }
+
+        if (events.blockedHazard) {
+          soundEngine.playShieldBlock();
+        }
+
+        if (events.activatedPower) {
+          soundEngine.playPowerUp(
+            events.activatedPower === 'wasif_super_power'
+          );
         }
 
         if (events.leveledUp) {
@@ -410,6 +428,12 @@ export default function App() {
             { priority: 'high', delayMs: 420 }
           );
         } else {
+          if (events.powerVoiceLine) {
+            soundEngine.speakPhrase(events.powerVoiceLine, {
+              priority: 'high',
+              delayMs: 160,
+            });
+          }
           if (events.voiceLine) {
             soundEngine.speakPhrase(
               events.voiceLine,
@@ -748,9 +772,77 @@ export default function App() {
                 aria-label="Wasif Game arena"
               />
 
+              {/* Top Active Power Name & Live Countdown Timer */}
+              {(gameState === 'PLAYING' || gameState === 'PAUSED') &&
+                (hud.wasifPowerTimer > 0 || hud.wasifSuperPowerTimer > 0) && (
+                  <div
+                    aria-live="polite"
+                    className="pointer-events-none absolute top-10 inset-x-3 flex flex-wrap items-center justify-center gap-2"
+                  >
+                    {hud.wasifPowerTimer > 0 && (
+                      <div className="bg-[#091024]/88 border border-sky-400/60 rounded-lg px-2.5 py-1 shadow-lg min-w-[148px]">
+                        <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                          <span className="inline-flex items-center gap-1 text-sky-300 whitespace-nowrap">
+                            <Shield className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Wasif Power</span>
+                          </span>
+                          <span className="font-mono-tabular text-amber-300">
+                            {hud.wasifPowerTimer.toFixed(1)}s
+                          </span>
+                        </div>
+                        <div className="mt-1 h-1 w-full rounded-full bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full bg-sky-400 transition-[width] duration-100"
+                            style={{
+                              width: `${Math.min(
+                                100,
+                                (hud.wasifPowerTimer / WASIF_POWER_DURATION) *
+                                  100
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {hud.wasifSuperPowerTimer > 0 && (
+                      <div className="bg-[#091024]/88 border border-fuchsia-400/60 rounded-lg px-2.5 py-1 shadow-lg min-w-[168px]">
+                        <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                          <span className="inline-flex items-center gap-1 text-fuchsia-300 whitespace-nowrap">
+                            <Magnet className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Wasif Super Power</span>
+                          </span>
+                          <span className="font-mono-tabular text-amber-300">
+                            {hud.wasifSuperPowerTimer.toFixed(1)}s
+                          </span>
+                        </div>
+                        <div className="mt-1 h-1 w-full rounded-full bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full bg-gradient-to-r from-fuchsia-400 to-amber-400 transition-[width] duration-100"
+                            style={{
+                              width: `${Math.min(
+                                100,
+                                (hud.wasifSuperPowerTimer /
+                                  WASIF_SUPER_POWER_DURATION) *
+                                  100
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
               {/* Subtle Top-Left Active Combo Readout */}
               {gameState === 'PLAYING' && hud.combo >= 2 && (
-                <div className="pointer-events-none absolute top-10 left-4 flex items-baseline gap-2 text-xs font-mono-tabular text-amber-300">
+                <div
+                  className={`pointer-events-none absolute left-4 flex items-baseline gap-2 text-xs font-mono-tabular text-amber-300 ${
+                    hud.wasifPowerTimer > 0 || hud.wasifSuperPowerTimer > 0
+                      ? 'top-[76px]'
+                      : 'top-10'
+                  }`}
+                >
                   <span>Combo {hud.combo}</span>
                   {hud.multiplier > 1 && (
                     <>
@@ -981,6 +1073,24 @@ export default function App() {
                         <div className="text-red-400 font-mono-tabular">
                           -1 Life
                         </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <WasifPowerIcon className="w-5 h-5 shrink-0" />
+                      <div>
+                        <div className="font-medium text-sky-300">
+                          Wasif Power
+                        </div>
+                        <div className="text-slate-400">Shield vs Red</div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <WasifSuperPowerIcon className="w-5 h-5 shrink-0" />
+                      <div>
+                        <div className="font-medium text-fuchsia-300 leading-tight">
+                          Wasif Super Power
+                        </div>
+                        <div className="text-slate-400">Magnet &amp; Good</div>
                       </div>
                     </div>
                   </div>
@@ -1568,12 +1678,23 @@ export default function App() {
                     -1 Life
                   </span>
                 </div>
+                <div className="flex items-center gap-2">
+                  <WasifPowerIcon className="w-4 h-4 shrink-0" />
+                  <span className="text-sky-300">Wasif Power</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <WasifSuperPowerIcon className="w-4 h-4 shrink-0" />
+                  <span className="text-fuchsia-300 leading-tight">
+                    Wasif Super Power
+                  </span>
+                </div>
               </div>
             </section>
           </aside>
         </div>
       </main>
       <OfflineIndicator />
+      {showSplash && <SplashScreen onDone={() => setShowSplash(false)} />}
     </div>
   );
 }

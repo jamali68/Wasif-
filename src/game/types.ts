@@ -2,7 +2,13 @@ export type GameState = 'TITLE_MENU' | 'PLAYING' | 'PAUSED' | 'GAME_OVER';
 
 export type Difficulty = 'RELAXED' | 'STANDARD' | 'SWIFT';
 
-export type ItemKind = 'star' | 'gem' | 'crown' | 'hazard';
+export type ItemKind =
+  | 'star'
+  | 'gem'
+  | 'crown'
+  | 'hazard'
+  | 'wasif_power'
+  | 'wasif_super_power';
 
 export interface FallingItem {
   id: number;
@@ -79,6 +85,8 @@ export interface GameWorld {
   spawnTimer: number;
   shakeTimer: number;
   shakeIntensity: number;
+  wasifPowerTimer: number;
+  wasifSuperPowerTimer: number;
   nextItemId: number;
   catcher: Catcher;
   items: FallingItem[];
@@ -105,6 +113,8 @@ export interface HudSnapshot {
   stageTarget: number;
   combo: number;
   multiplier: number;
+  wasifPowerTimer: number;
+  wasifSuperPowerTimer: number;
   stats: RunStats;
 }
 
@@ -120,4 +130,7 @@ export interface StepEvents {
   gameOver: boolean;
   comboCount: number;
   voiceLine: string | null;
+  powerVoiceLine: string | null;
+  blockedHazard: boolean;
+  activatedPower: 'wasif_power' | 'wasif_super_power' | null;
 }

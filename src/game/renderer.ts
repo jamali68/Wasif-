@@ -38,13 +38,17 @@ function drawItem(
 
   // Soft ambient glow behind item for crisp contrast against dark sky
   const glowColor =
-    item.kind === 'hazard'
-      ? 'rgba(239, 68, 68, 0.22)'
-      : item.kind === 'gem'
-        ? 'rgba(16, 185, 129, 0.22)'
-        : item.kind === 'crown'
-          ? 'rgba(251, 191, 36, 0.28)'
-          : 'rgba(245, 158, 11, 0.2)';
+    item.kind === 'wasif_power'
+      ? 'rgba(56, 189, 248, 0.34)'
+      : item.kind === 'wasif_super_power'
+        ? 'rgba(192, 132, 252, 0.38)'
+        : item.kind === 'hazard'
+          ? 'rgba(239, 68, 68, 0.22)'
+          : item.kind === 'gem'
+            ? 'rgba(16, 185, 129, 0.22)'
+            : item.kind === 'crown'
+              ? 'rgba(251, 191, 36, 0.28)'
+              : 'rgba(245, 158, 11, 0.2)';
   const pulse =
     item.kind === 'hazard'
       ? 1 + 0.14 * Math.sin(elapsed * 8 + item.id)
@@ -131,6 +135,88 @@ function drawItem(
     ctx.beginPath();
     ctx.arc(0, r * 0.16, 3.2, 0, Math.PI * 2);
     ctx.fill();
+  } else if (item.kind === 'wasif_power') {
+    const r = item.radius;
+    // Outer pulsing ring
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.65)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.12, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Cyan shield emblem
+    const grad = ctx.createLinearGradient(0, -r, 0, r);
+    grad.addColorStop(0, '#38BDF8');
+    grad.addColorStop(1, '#0369A1');
+    ctx.fillStyle = grad;
+    ctx.strokeStyle = '#E0F2FE';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.92);
+    ctx.lineTo(r * 0.82, -r * 0.52);
+    ctx.lineTo(r * 0.82, r * 0.08);
+    ctx.quadraticCurveTo(r * 0.72, r * 0.7, 0, r * 0.98);
+    ctx.quadraticCurveTo(-r * 0.72, r * 0.7, -r * 0.82, r * 0.08);
+    ctx.lineTo(-r * 0.82, -r * 0.52);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Crisp "W" monogram
+    ctx.strokeStyle = '#FEF3C7';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.42, -r * 0.26);
+    ctx.lineTo(-r * 0.2, r * 0.34);
+    ctx.lineTo(0, -r * 0.06);
+    ctx.lineTo(r * 0.2, r * 0.34);
+    ctx.lineTo(r * 0.42, -r * 0.26);
+    ctx.stroke();
+  } else if (item.kind === 'wasif_super_power') {
+    const r = item.radius;
+    // Rotating golden orbit sparks
+    for (let i = 0; i < 4; i++) {
+      const a = elapsed * 3.6 + (Math.PI / 2) * i;
+      const sx = Math.cos(a) * (r * 1.18);
+      const sy = Math.sin(a) * (r * 1.18);
+      ctx.fillStyle = '#FDE68A';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const grad = ctx.createRadialGradient(0, -r * 0.25, 2, 0, 0, r);
+    grad.addColorStop(0, '#A855F7');
+    grad.addColorStop(1, '#4C1D95');
+    ctx.fillStyle = grad;
+    ctx.strokeStyle = '#FBBF24';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // U-Magnet icon
+    ctx.strokeStyle = '#FDE68A';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.38, -r * 0.34);
+    ctx.lineTo(-r * 0.38, r * 0.08);
+    ctx.arc(0, r * 0.08, r * 0.38, Math.PI, 0, true);
+    ctx.lineTo(r * 0.38, -r * 0.34);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#F8FAFC';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.48, -r * 0.34);
+    ctx.lineTo(-r * 0.28, -r * 0.34);
+    ctx.moveTo(r * 0.28, -r * 0.34);
+    ctx.lineTo(r * 0.48, -r * 0.34);
+    ctx.stroke();
   } else {
     // Hazard: spiked mine with inner warning X
     const r = item.radius;
@@ -268,6 +354,32 @@ export function renderWorld(
     ctx.fill();
   }
 
+  // Wasif Super Power magnetic tractor beams toward good drops
+  if (world.wasifSuperPowerTimer > 0) {
+    ctx.save();
+    for (const item of world.items) {
+      if (item.kind === 'star' || item.kind === 'gem' || item.kind === 'crown') {
+        const beamGrad = ctx.createLinearGradient(
+          item.x,
+          item.y,
+          world.catcher.x,
+          world.catcher.y
+        );
+        beamGrad.addColorStop(0, 'rgba(251, 191, 36, 0.08)');
+        beamGrad.addColorStop(1, 'rgba(192, 132, 252, 0.34)');
+        ctx.strokeStyle = beamGrad;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 6]);
+        ctx.lineDashOffset = -world.elapsed * 45;
+        ctx.beginPath();
+        ctx.moveTo(item.x, item.y);
+        ctx.lineTo(world.catcher.x, world.catcher.y - 6);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
   // Falling items
   for (const item of world.items) {
     drawItem(ctx, item, world.elapsed);
@@ -278,6 +390,79 @@ export function renderWorld(
   const cx = catcher.x - catcher.width / 2;
   const cy = catcher.y - catcher.height / 2;
   const radius = 11;
+
+  // Wasif Super Power magnetic halo waves around the catcher
+  if (world.wasifSuperPowerTimer > 0) {
+    ctx.save();
+    const fade =
+      world.wasifSuperPowerTimer < 2
+        ? 0.45 + 0.45 * Math.sin(world.elapsed * 14)
+        : 1;
+    ctx.globalAlpha = fade;
+    for (let ring = 0; ring < 2; ring++) {
+      const phase = ((world.elapsed * 1.3 + ring * 0.5) % 1);
+      const pad = 10 + (1 - phase) * 28;
+      ctx.strokeStyle =
+        ring === 0
+          ? `rgba(192, 132, 252, ${(0.55 * phase).toFixed(2)})`
+          : `rgba(251, 191, 36, ${(0.45 * phase).toFixed(2)})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.roundRect(
+        cx - pad,
+        cy - pad * 0.45,
+        catcher.width + pad * 2,
+        catcher.height + pad * 0.9,
+        20
+      );
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Back ribbons behind catcher when Wasif Power is active
+  if (world.wasifPowerTimer > 0) {
+    ctx.save();
+    const shieldFade =
+      world.wasifPowerTimer < 2
+        ? 0.45 + 0.45 * Math.sin(world.elapsed * 16)
+        : 1;
+    ctx.globalAlpha = shieldFade;
+    const span = catcher.width / 2 + 24;
+    const t = world.elapsed * 5.2;
+
+    // Soft shield aura glow
+    const shieldGrad = ctx.createRadialGradient(
+      catcher.x,
+      catcher.y,
+      catcher.width * 0.2,
+      catcher.x,
+      catcher.y,
+      span + 12
+    );
+    shieldGrad.addColorStop(0, 'rgba(56, 189, 248, 0.24)');
+    shieldGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = shieldGrad;
+    ctx.beginPath();
+    ctx.ellipse(catcher.x, catcher.y, span + 10, 32, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Flowing upper ribbon wave behind tray
+    ctx.strokeStyle = '#38BDF8';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i = 0; i <= 28; i++) {
+      const u = (i / 28) * 2 - 1;
+      const rx = catcher.x + u * span;
+      const ry =
+        catcher.y - 16 + Math.sin(u * Math.PI * 2.2 - t) * 7 * (1 - u * u * 0.35);
+      if (i === 0) ctx.moveTo(rx, ry);
+      else ctx.lineTo(rx, ry);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
 
   ctx.save();
   const isFlashing = catcher.flashTimer > 0;
@@ -290,7 +475,13 @@ export function renderWorld(
     paddleGrad.addColorStop(1, '#1E293B');
   }
   ctx.fillStyle = paddleGrad;
-  ctx.strokeStyle = isFlashing ? '#F8FAFC' : '#F59E0B';
+  ctx.strokeStyle = isFlashing
+    ? '#F8FAFC'
+    : world.wasifPowerTimer > 0
+      ? '#38BDF8'
+      : world.wasifSuperPowerTimer > 0
+        ? '#E879F9'
+        : '#F59E0B';
   ctx.lineWidth = 2.5;
 
   ctx.beginPath();
@@ -301,17 +492,89 @@ export function renderWorld(
   // Inner catch rim & side bumper accents
   ctx.fillStyle = isFlashing
     ? 'rgba(255,255,255,0.5)'
-    : 'rgba(245, 158, 11, 0.35)';
+    : world.wasifPowerTimer > 0
+      ? 'rgba(56, 189, 248, 0.45)'
+      : 'rgba(245, 158, 11, 0.35)';
   ctx.beginPath();
   ctx.roundRect(cx + 10, cy + 3.5, catcher.width - 20, 4, 2);
   ctx.fill();
 
-  ctx.fillStyle = isFlashing ? '#F8FAFC' : '#FBBF24';
+  ctx.fillStyle = isFlashing
+    ? '#F8FAFC'
+    : world.wasifPowerTimer > 0
+      ? '#7DD3FC'
+      : '#FBBF24';
   ctx.beginPath();
   ctx.arc(cx + 9, catcher.y, 2.5, 0, Math.PI * 2);
   ctx.arc(cx + catcher.width - 9, catcher.y, 2.5, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
+
+  // Front intertwining ribbons around catcher when Wasif Power is active
+  if (world.wasifPowerTimer > 0) {
+    ctx.save();
+    const shieldFade =
+      world.wasifPowerTimer < 2
+        ? 0.45 + 0.45 * Math.sin(world.elapsed * 16)
+        : 1;
+    ctx.globalAlpha = shieldFade;
+    const span = catcher.width / 2 + 26;
+    const t = world.elapsed * 5.2;
+
+    // Ribbon 1: Bright golden-amber ribbon looping across front & sides
+    ctx.strokeStyle = '#FDE68A';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.shadowColor = 'rgba(251, 191, 36, 0.65)';
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    for (let i = 0; i <= 32; i++) {
+      const u = (i / 32) * 2 - 1;
+      const rx = catcher.x + u * span;
+      const ry =
+        catcher.y +
+        14 * Math.cos(u * Math.PI * 1.5 + t) +
+        Math.sin(t + u * 4) * 4;
+      if (i === 0) ctx.moveTo(rx, ry);
+      else ctx.lineTo(rx, ry);
+    }
+    ctx.stroke();
+
+    // Ribbon 2: Luminous sky-cyan ribbon weaving opposite phase
+    ctx.strokeStyle = '#7DD3FC';
+    ctx.lineWidth = 2.6;
+    ctx.shadowColor = 'rgba(56, 189, 248, 0.7)';
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    for (let i = 0; i <= 32; i++) {
+      const u = (i / 32) * 2 - 1;
+      const rx = catcher.x + u * (span - 4);
+      const ry =
+        catcher.y -
+        14 * Math.cos(u * Math.PI * 1.5 - t) +
+        Math.cos(t * 1.2 + u * 3) * 3;
+      if (i === 0) ctx.moveTo(rx, ry);
+      else ctx.lineTo(rx, ry);
+    }
+    ctx.stroke();
+
+    // Trailing ribbon curls at both ends of moving paddle
+    for (const dir of [-1, 1]) {
+      const endX = catcher.x + dir * (span - 2);
+      ctx.strokeStyle = dir === -1 ? '#38BDF8' : '#FDE68A';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(endX, catcher.y - 6);
+      ctx.quadraticCurveTo(
+        endX + dir * 14,
+        catcher.y + Math.sin(t * 1.4 + dir) * 12,
+        endX + dir * 20,
+        catcher.y + 8 + Math.cos(t * 1.8) * 6
+      );
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   // Particle bursts
   for (const p of world.particles) {

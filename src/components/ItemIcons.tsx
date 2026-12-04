@@ -66,3 +66,57 @@ export function HazardItemIcon({ className = 'w-5 h-5' }: { className?: string }
     </svg>
   );
 }
+
+export function WasifPowerIcon({ className = 'w-5 h-5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <path
+        d="M12 2.5L19.5 5.5V11.5C19.5 16.2 16.3 20.1 12 21.5C7.7 20.1 4.5 16.2 4.5 11.5V5.5L12 2.5Z"
+        fill="#0284C7"
+        stroke="#7DD3FC"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M7.5 8.5L9.6 15L12 10L14.4 15L16.5 8.5"
+        fill="none"
+        stroke="#FEF3C7"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function WasifSuperPowerIcon({
+  className = 'w-5 h-5',
+}: {
+  className?: string;
+}) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <circle
+        cx="12"
+        cy="12"
+        r="9.2"
+        fill="#6D28D9"
+        stroke="#FBBF24"
+        strokeWidth="1.8"
+      />
+      <path
+        d="M8 7.5V12.5C8 14.7 9.8 16.5 12 16.5C14.2 16.5 16 14.7 16 12.5V7.5"
+        fill="none"
+        stroke="#FDE68A"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M7.2 7.5H9.3M14.7 7.5H16.8"
+        stroke="#F8FAFC"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}

@@ -18,7 +18,7 @@ class SoundEngine {
   private lastNormalSpokenAt = 0;
   private safetyTimer: number | null = null;
   private gapTimer: number | null = null;
-  private delayTimer: number | null = null;
+  private delayTimers = new Set<number>();
 
   private bindVoiceSelection(): void {
     if (
@@ -102,10 +102,8 @@ class SoundEngine {
       window.clearTimeout(this.gapTimer);
       this.gapTimer = null;
     }
-    if (this.delayTimer !== null) {
-      window.clearTimeout(this.delayTimer);
-      this.delayTimer = null;
-    }
+    this.delayTimers.forEach((id) => window.clearTimeout(id));
+    this.delayTimers.clear();
   }
 
   public clearSpeech(): void {
@@ -231,7 +229,7 @@ class SoundEngine {
       if (priority === 'high') {
         // Drop stale normal chatter so high-priority announcements speak promptly without overlapping
         this.speechQueue = this.speechQueue.filter((q) => q.priority === 'high');
-        if (this.speechQueue.length >= 2) {
+        if (this.speechQueue.length >= 4) {
           this.speechQueue.shift();
         }
         this.speechQueue.push(item);
@@ -252,13 +250,11 @@ class SoundEngine {
     };
 
     if (options?.delayMs && options.delayMs > 0) {
-      if (this.delayTimer !== null) {
-        window.clearTimeout(this.delayTimer);
-      }
-      this.delayTimer = window.setTimeout(() => {
-        this.delayTimer = null;
+      const id = window.setTimeout(() => {
+        this.delayTimers.delete(id);
         enqueue();
       }, options.delayMs);
+      this.delayTimers.add(id);
     } else {
       enqueue();
     }
@@ -406,6 +402,53 @@ class SoundEngine {
       osc.start(t);
       osc.stop(t + 0.3);
     });
+  }
+
+  public playPowerUp(isSuper: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const notes = isSuper
+      ? [440, 554.37, 659.25, 880, 1108.73, 1318.51]
+      : [392, 493.88, 587.33, 783.99];
+
+    notes.forEach((freq, idx) => {
+      const t = ctx.currentTime + idx * 0.055;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = isSuper ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.14, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.3);
+    });
+  }
+
+  public playShieldBlock(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(620, now);
+    osc.frequency.exponentialRampToValueAtTime(980, now + 0.09);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.14, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.18);
   }
 
   public playGameOver(): void {

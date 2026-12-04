@@ -10,6 +10,8 @@ import {
 
 export const WORLD_WIDTH = 640;
 export const WORLD_HEIGHT = 720;
+export const WASIF_POWER_DURATION = 10;
+export const WASIF_SUPER_POWER_DURATION = 9;
 
 interface DifficultyConfig {
   catcherWidth: number;
@@ -112,6 +114,8 @@ export function createWorld(
     spawnTimer: 0.35,
     shakeTimer: 0,
     shakeIntensity: 0,
+    wasifPowerTimer: 0,
+    wasifSuperPowerTimer: 0,
     nextItemId: 1,
     catcher: {
       x: WORLD_WIDTH / 2,
@@ -222,37 +226,76 @@ function spawnBigCallout(
 
 function spawnItem(world: GameWorld): void {
   const preset = DIFFICULTY_PRESETS[world.difficulty];
+  const superActive = world.wasifSuperPowerTimer > 0;
   const levelHazardBoost = Math.min(0.14, (world.level - 1) * 0.018);
-  const hazardRoll = Math.random();
+
+  const hasPowerFalling = world.items.some(
+    (it) => it.kind === 'wasif_power' || it.kind === 'wasif_super_power'
+  );
 
   let kind: ItemKind = 'star';
-  if (hazardRoll < preset.hazardChance + levelHazardBoost) {
-    kind = 'hazard';
-  } else {
+
+  if (superActive) {
+    // Wasif Super Power: strictly Good drops only (no hazards)
     const lootRoll = Math.random();
-    if (lootRoll < 0.08 && world.level >= 2) {
+    if (lootRoll < 0.16) {
       kind = 'crown';
-    } else if (lootRoll < 0.32) {
+    } else if (lootRoll < 0.48) {
       kind = 'gem';
     } else {
       kind = 'star';
     }
+  } else {
+    const powerRoll = Math.random();
+    if (!hasPowerFalling && powerRoll < 0.024) {
+      kind = 'wasif_super_power';
+    } else if (!hasPowerFalling && powerRoll < 0.082) {
+      kind = 'wasif_power';
+    } else {
+      const hazardRoll = Math.random();
+      if (hazardRoll < preset.hazardChance + levelHazardBoost) {
+        kind = 'hazard';
+      } else {
+        const lootRoll = Math.random();
+        if (lootRoll < 0.08 && world.level >= 2) {
+          kind = 'crown';
+        } else if (lootRoll < 0.32) {
+          kind = 'gem';
+        } else {
+          kind = 'star';
+        }
+      }
+    }
   }
 
   const radius =
-    kind === 'crown' ? 19 : kind === 'gem' ? 17 : kind === 'hazard' ? 18 : 16;
+    kind === 'wasif_super_power'
+      ? 21
+      : kind === 'wasif_power'
+        ? 20
+        : kind === 'crown'
+          ? 19
+          : kind === 'gem'
+            ? 17
+            : kind === 'hazard'
+              ? 18
+              : 16;
   const margin = radius + 24;
   const x = margin + Math.random() * (world.width - margin * 2);
 
   const levelSpeed = preset.baseSpeed + (world.level - 1) * preset.speedPerLevel;
   const kindFactor =
-    kind === 'gem'
-      ? 1.16
-      : kind === 'crown'
-        ? 1.24
-        : kind === 'hazard'
-          ? 1.08
-          : 1.0;
+    kind === 'wasif_super_power'
+      ? 0.92
+      : kind === 'wasif_power'
+        ? 0.95
+        : kind === 'gem'
+          ? 1.16
+          : kind === 'crown'
+            ? 1.24
+            : kind === 'hazard'
+              ? 1.08
+              : 1.0;
   const variance = 0.9 + Math.random() * 0.24;
 
   const item: FallingItem = {
@@ -263,9 +306,19 @@ function spawnItem(world: GameWorld): void {
     radius,
     vy: levelSpeed * kindFactor * variance,
     rotation: Math.random() * Math.PI * 2,
-    vr: (Math.random() - 0.5) * 2.4,
+    vr:
+      kind === 'wasif_power' || kind === 'wasif_super_power'
+        ? 0
+        : (Math.random() - 0.5) * 2.4,
     swayPhase: Math.random() * Math.PI * 2,
-    swayAmp: kind === 'crown' ? 28 : kind === 'gem' ? 14 : 0,
+    swayAmp:
+      kind === 'crown'
+        ? 28
+        : kind === 'gem'
+          ? 14
+          : kind === 'wasif_power' || kind === 'wasif_super_power'
+            ? 20
+            : 0,
   };
 
   world.items.push(item);
@@ -310,14 +363,26 @@ export function stepWorld(
     gameOver: false,
     comboCount: world.combo,
     voiceLine: null,
+    powerVoiceLine: null,
+    blockedHazard: false,
+    activatedPower: null,
   };
 
-  // Screen shake decay
+  // Screen shake & active power timers decay
   if (world.shakeTimer > 0) {
     world.shakeTimer = Math.max(0, world.shakeTimer - clampedDt);
   }
   if (world.catcher.flashTimer > 0) {
     world.catcher.flashTimer = Math.max(0, world.catcher.flashTimer - clampedDt);
+  }
+  if (world.wasifPowerTimer > 0) {
+    world.wasifPowerTimer = Math.max(0, world.wasifPowerTimer - clampedDt);
+  }
+  if (world.wasifSuperPowerTimer > 0) {
+    world.wasifSuperPowerTimer = Math.max(
+      0,
+      world.wasifSuperPowerTimer - clampedDt
+    );
   }
 
   // Catcher movement: pointer tracking takes precedence when active, keyboard otherwise
@@ -347,10 +412,12 @@ export function stepWorld(
   world.spawnTimer -= clampedDt;
   if (world.spawnTimer <= 0) {
     spawnItem(world);
-    const interval = Math.max(
+    const baseInterval = Math.max(
       preset.minSpawnInterval,
       preset.baseSpawnInterval - (world.level - 1) * 0.045
     );
+    const interval =
+      world.wasifSuperPowerTimer > 0 ? baseInterval * 0.68 : baseInterval;
     world.spawnTimer = interval * (0.82 + Math.random() * 0.36);
   }
 
@@ -359,6 +426,9 @@ export function stepWorld(
   const catchBottom = world.catcher.y + world.catcher.height / 2 + 8;
   const catchLeft = world.catcher.x - halfW - 6;
   const catchRight = world.catcher.x + halfW + 6;
+
+  const superMagnetActive = world.wasifSuperPowerTimer > 0;
+  const shieldActive = world.wasifPowerTimer > 0 || superMagnetActive;
 
   const remainingItems: FallingItem[] = [];
   for (const item of world.items) {
@@ -369,6 +439,25 @@ export function stepWorld(
       item.x = Math.max(item.radius + 16, Math.min(world.width - item.radius - 16, item.x));
     }
 
+    // Wasif Super Power: Magmatic / Magnetic attraction on all Good drops
+    if (
+      superMagnetActive &&
+      (item.kind === 'star' || item.kind === 'gem' || item.kind === 'crown')
+    ) {
+      const dx = world.catcher.x - item.x;
+      const dy = world.catcher.y - item.y;
+      const dist = Math.max(1, Math.hypot(dx, dy));
+      const pull = Math.min(1, 380 / dist);
+      item.x += dx * (2.6 + 3.2 * pull) * clampedDt;
+      if (dy > 0) {
+        item.y += Math.min(260, dy * 1.45 * pull) * clampedDt;
+      }
+      item.x = Math.max(
+        item.radius + 12,
+        Math.min(world.width - item.radius - 12, item.x)
+      );
+    }
+
     const hitCatcher =
       item.y + item.radius >= catchTop &&
       item.y - item.radius <= catchBottom &&
@@ -377,24 +466,76 @@ export function stepWorld(
 
     if (hitCatcher) {
       events.caughtKind = item.kind;
-      if (item.kind === 'hazard') {
-        world.lives = Math.max(0, world.lives - 1);
-        world.combo = 0;
-        world.multiplier = 1;
-        world.stats.hazardsHit += 1;
-        const hazardPrefix =
-          HAZARD_PREFIXES[(world.stats.hazardsHit - 1) % HAZARD_PREFIXES.length];
-        const hazardPhrase = `${hazardPrefix} ${world.playerName}`;
-        events.voiceLine = hazardPhrase;
-        world.shakeTimer = 0.24;
-        world.shakeIntensity = 7;
+      if (item.kind === 'wasif_power') {
+        world.wasifPowerTimer = WASIF_POWER_DURATION;
+        world.score += 30;
+        if (world.score > world.bestScore) {
+          world.bestScore = world.score;
+        }
+        events.activatedPower = 'wasif_power';
+        events.powerVoiceLine = 'Wasif Power!';
         world.catcher.flashTimer = 0.22;
-        world.catcher.flashColor = '#EF4444';
-        spawnBurst(world, item.x, catchTop, '#EF4444', 16);
-        spawnFloatingText(world, item.x, catchTop - 10, '-1 Life', '#FCA5A5');
-        spawnBigCallout(world, `${hazardPhrase}!`, '#FCA5A5', false, 38, 1.3);
-        if (world.lives <= 0) {
-          events.gameOver = true;
+        world.catcher.flashColor = '#38BDF8';
+        spawnBurst(world, item.x, catchTop, '#38BDF8', 22);
+        spawnFloatingText(world, item.x, catchTop - 12, '+30 Shield', '#7DD3FC');
+        spawnBigCallout(world, 'Wasif Power!', '#38BDF8', true, 38, 1.6);
+      } else if (item.kind === 'wasif_super_power') {
+        world.wasifSuperPowerTimer = WASIF_SUPER_POWER_DURATION;
+        world.score += 50;
+        if (world.score > world.bestScore) {
+          world.bestScore = world.score;
+        }
+        // Convert any existing hazards in the sky into golden Stars!
+        for (const other of world.items) {
+          if (other.kind === 'hazard') {
+            other.kind = 'star';
+            other.radius = 16;
+            spawnBurst(world, other.x, other.y, '#FBBF24', 8);
+          }
+        }
+        events.activatedPower = 'wasif_super_power';
+        events.powerVoiceLine = 'Wasif Super Power!';
+        world.catcher.flashTimer = 0.25;
+        world.catcher.flashColor = '#C084FC';
+        spawnBurst(world, item.x, catchTop, '#C084FC', 26);
+        spawnFloatingText(world, item.x, catchTop - 12, '+50 Magnet', '#FDE68A');
+        spawnBigCallout(
+          world,
+          'Wasif Super Power!',
+          '#E879F9',
+          true,
+          36,
+          1.75
+        );
+      } else if (item.kind === 'hazard') {
+        if (shieldActive) {
+          // Wasif Power blocks red dangerous mines completely
+          events.blockedHazard = true;
+          world.catcher.flashTimer = 0.16;
+          world.catcher.flashColor = '#38BDF8';
+          spawnBurst(world, item.x, catchTop, '#38BDF8', 16);
+          spawnFloatingText(world, item.x, catchTop - 10, 'Blocked!', '#7DD3FC');
+        } else {
+          world.lives = Math.max(0, world.lives - 1);
+          world.combo = 0;
+          world.multiplier = 1;
+          world.stats.hazardsHit += 1;
+          const hazardPrefix =
+            HAZARD_PREFIXES[
+              (world.stats.hazardsHit - 1) % HAZARD_PREFIXES.length
+            ];
+          const hazardPhrase = `${hazardPrefix} ${world.playerName}`;
+          events.voiceLine = hazardPhrase;
+          world.shakeTimer = 0.24;
+          world.shakeIntensity = 7;
+          world.catcher.flashTimer = 0.22;
+          world.catcher.flashColor = '#EF4444';
+          spawnBurst(world, item.x, catchTop, '#EF4444', 16);
+          spawnFloatingText(world, item.x, catchTop - 10, '-1 Life', '#FCA5A5');
+          spawnBigCallout(world, `${hazardPhrase}!`, '#FCA5A5', false, 38, 1.3);
+          if (world.lives <= 0) {
+            events.gameOver = true;
+          }
         }
       } else {
         world.combo += 1;
@@ -456,16 +597,16 @@ export function stepWorld(
           world.stageCatches = 0;
           world.stageTarget = getStageTarget(world.level);
           events.leveledUp = true;
-          events.voiceLine = `Ohhoo! ${world.playerName}, level ${completedStage} complete!`;
+          events.voiceLine = `Congratulations ${world.playerName}! Level ${completedStage} complete!`;
           const stageUrdu =
             STAGE_URDU_CHEERS[(completedStage - 1) % STAGE_URDU_CHEERS.length];
           spawnBigCallout(
             world,
-            `Ohhoo! ${world.playerName} Complete Level ${completedStage}!`,
+            `Congratulations ${world.playerName}! Level ${completedStage} Complete!`,
             '#FDE68A',
             true,
-            34,
-            2.1
+            32,
+            2.2
           );
           spawnBigCallout(
             world,
@@ -527,6 +668,8 @@ export function getHudSnapshot(world: GameWorld): HudSnapshot {
     stageTarget: world.stageTarget,
     combo: world.combo,
     multiplier: world.multiplier,
+    wasifPowerTimer: world.wasifPowerTimer,
+    wasifSuperPowerTimer: world.wasifSuperPowerTimer,
     stats: { ...world.stats },
   };
 }

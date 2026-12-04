@@ -36,3 +36,20 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+#netlify-badge,
+.netlify-badge,
+netlify-badge,
+[id*="netlify" i],
+[class*="netlify" i],
+[data-netlify-badge],
+a[href*="netlify.com"][href*="powered" i],
+a[href*="utm_medium=poweredby" i],
+body > :not(#root):not(script):not(style):not(link):not(noscript):not(template):not(vite-error-overlay),
+html > :not(head):not(body):not(script):not(style):not(link):not(vite-error-overlay) {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
