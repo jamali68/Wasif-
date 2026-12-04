@@ -74,6 +74,24 @@ export function getStageTarget(stage: number): number {
   return 15 + (stage - 3) * 3;
 }
 
+function getStagePowerLimit(stage: number): number {
+  if (stage <= 4) return 3;
+  if (stage <= 10) return 2;
+  if (stage <= 15) return Math.random() < 0.7 ? 2 : 1;
+  // After Level 15: rare shield drops (max 1, occasionally 0 at higher levels)
+  if (stage >= 20 && Math.random() < 0.25) return 0;
+  return 1;
+}
+
+function getStageSuperPowerLimit(stage: number): number {
+  if (stage <= 4) return 2;
+  if (stage <= 9) return Math.random() < 0.75 ? 2 : 1;
+  if (stage <= 15) return 1;
+  // After Level 15: strictly at most 1 per level, and sometimes none at all
+  const allowChance = Math.max(0.42, 0.65 - (stage - 16) * 0.02);
+  return Math.random() < allowChance ? 1 : 0;
+}
+
 export function resizeWorld(world: GameWorld, newHeight: number): void {
   const clamped = Math.max(480, Math.round(newHeight));
   if (world.height === clamped) return;
@@ -116,6 +134,10 @@ export function createWorld(
     shakeIntensity: 0,
     wasifPowerTimer: 0,
     wasifSuperPowerTimer: 0,
+    stagePowerSpawns: 0,
+    stagePowerMax: getStagePowerLimit(1),
+    stageSuperPowerSpawns: 0,
+    stageSuperPowerMax: getStageSuperPowerLimit(1),
     nextItemId: 1,
     catcher: {
       x: WORLD_WIDTH / 2,
@@ -246,11 +268,31 @@ function spawnItem(world: GameWorld): void {
       kind = 'star';
     }
   } else {
+    const canSpawnSuperPower =
+      !hasPowerFalling &&
+      world.stageSuperPowerSpawns < world.stageSuperPowerMax;
+    const canSpawnPower =
+      !hasPowerFalling &&
+      world.wasifPowerTimer <= 0 &&
+      world.stagePowerSpawns < world.stagePowerMax;
+
+    const superPowerChance =
+      world.level > 15
+        ? 0.018
+        : 0.024 * Math.max(0.45, 1 - (world.level - 1) * 0.038);
+    const wasifPowerChance =
+      0.058 * Math.max(0.32, 1 - (world.level - 1) * 0.042);
+
     const powerRoll = Math.random();
-    if (!hasPowerFalling && powerRoll < 0.024) {
+    if (canSpawnSuperPower && powerRoll < superPowerChance) {
       kind = 'wasif_super_power';
-    } else if (!hasPowerFalling && powerRoll < 0.082) {
+      world.stageSuperPowerSpawns += 1;
+    } else if (
+      canSpawnPower &&
+      powerRoll < superPowerChance + wasifPowerChance
+    ) {
       kind = 'wasif_power';
+      world.stagePowerSpawns += 1;
     } else {
       const hazardRoll = Math.random();
       if (hazardRoll < preset.hazardChance + levelHazardBoost) {
@@ -596,6 +638,10 @@ export function stepWorld(
           world.level += 1;
           world.stageCatches = 0;
           world.stageTarget = getStageTarget(world.level);
+          world.stagePowerSpawns = 0;
+          world.stagePowerMax = getStagePowerLimit(world.level);
+          world.stageSuperPowerSpawns = 0;
+          world.stageSuperPowerMax = getStageSuperPowerLimit(world.level);
           events.leveledUp = true;
           events.voiceLine = `Congratulations ${world.playerName}! Level ${completedStage} complete!`;
           const stageUrdu =

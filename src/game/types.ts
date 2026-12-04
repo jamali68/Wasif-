@@ -87,6 +87,10 @@ export interface GameWorld {
   shakeIntensity: number;
   wasifPowerTimer: number;
   wasifSuperPowerTimer: number;
+  stagePowerSpawns: number;
+  stagePowerMax: number;
+  stageSuperPowerSpawns: number;
+  stageSuperPowerMax: number;
   nextItemId: number;
   catcher: Catcher;
   items: FallingItem[];
