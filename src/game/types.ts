@@ -1,3 +1,6 @@
+import { PaddleSkinId } from './paddleSkins';
+import { SkyThemeId } from './themes';
+
 export type GameState = 'TITLE_MENU' | 'PLAYING' | 'PAUSED' | 'GAME_OVER';
 
 export type Difficulty = 'RELAXED' | 'STANDARD' | 'SWIFT';
@@ -65,6 +68,7 @@ export interface RunStats {
   crownsCaught: number;
   hazardsHit: number;
   bestCombo: number;
+  powersCaught: number;
 }
 
 export interface GameWorld {
@@ -72,6 +76,8 @@ export interface GameWorld {
   height: number;
   playerName: string;
   difficulty: Difficulty;
+  skyTheme: SkyThemeId;
+  paddleSkin: PaddleSkinId;
   score: number;
   bestScore: number;
   lives: number;
@@ -87,6 +93,7 @@ export interface GameWorld {
   shakeIntensity: number;
   wasifPowerTimer: number;
   wasifSuperPowerTimer: number;
+  bonusRainTimer: number;
   stagePowerSpawns: number;
   stagePowerMax: number;
   stageSuperPowerSpawns: number;
@@ -119,6 +126,7 @@ export interface HudSnapshot {
   multiplier: number;
   wasifPowerTimer: number;
   wasifSuperPowerTimer: number;
+  bonusRainTimer: number;
   stats: RunStats;
 }
 
@@ -137,4 +145,5 @@ export interface StepEvents {
   powerVoiceLine: string | null;
   blockedHazard: boolean;
   activatedPower: 'wasif_power' | 'wasif_super_power' | null;
+  startedBonusRain: boolean;
 }

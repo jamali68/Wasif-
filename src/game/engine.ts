@@ -1,3 +1,5 @@
+import { PaddleSkinId } from './paddleSkins';
+import { SkyThemeId } from './themes';
 import {
   Difficulty,
   FallingItem,
@@ -12,6 +14,7 @@ export const WORLD_WIDTH = 640;
 export const WORLD_HEIGHT = 720;
 export const WASIF_POWER_DURATION = 10;
 export const WASIF_SUPER_POWER_DURATION = 9;
+export const BONUS_RAIN_DURATION = 5;
 
 interface DifficultyConfig {
   catcherWidth: number;
@@ -58,7 +61,7 @@ function createAmbientStars(height: number = WORLD_HEIGHT) {
   for (let i = 0; i < 48; i++) {
     stars.push({
       x: Math.random() * WORLD_WIDTH,
-      y: Math.random() * Math.max(200, height - 120),
+      y: Math.random() * Math.max(200, height - 180),
       size: 0.9 + Math.random() * 1.6,
       alpha: 0.15 + Math.random() * 0.45,
       twinkleSpeed: 1.2 + Math.random() * 2.4,
@@ -92,16 +95,21 @@ function getStageSuperPowerLimit(stage: number): number {
   return Math.random() < allowChance ? 1 : 0;
 }
 
+export function getCatcherY(height: number): number {
+  const bottomGap = Math.round(Math.min(148, Math.max(92, height * 0.135)));
+  return height - bottomGap;
+}
+
 export function resizeWorld(world: GameWorld, newHeight: number): void {
   const clamped = Math.max(480, Math.round(newHeight));
   if (world.height === clamped) return;
   const oldHeight = world.height;
   world.height = clamped;
-  world.catcher.y = clamped - 56;
+  world.catcher.y = getCatcherY(clamped);
   if (oldHeight > 0) {
     const ratio = clamped / oldHeight;
     for (const star of world.ambientStars) {
-      star.y = Math.min(clamped - 90, star.y * ratio);
+      star.y = Math.min(clamped - 150, star.y * ratio);
     }
   }
 }
@@ -110,7 +118,9 @@ export function createWorld(
   difficulty: Difficulty,
   bestScore: number,
   playerName: string = 'Wasif',
-  height: number = WORLD_HEIGHT
+  height: number = WORLD_HEIGHT,
+  skyTheme: SkyThemeId = 'midnight',
+  paddleSkin: PaddleSkinId = 'amber_steel'
 ): GameWorld {
   const preset = DIFFICULTY_PRESETS[difficulty];
   const initialHeight = Math.max(480, Math.round(height));
@@ -119,6 +129,8 @@ export function createWorld(
     height: initialHeight,
     playerName,
     difficulty,
+    skyTheme,
+    paddleSkin,
     score: 0,
     bestScore,
     lives: 3,
@@ -134,6 +146,7 @@ export function createWorld(
     shakeIntensity: 0,
     wasifPowerTimer: 0,
     wasifSuperPowerTimer: 0,
+    bonusRainTimer: 0,
     stagePowerSpawns: 0,
     stagePowerMax: getStagePowerLimit(1),
     stageSuperPowerSpawns: 0,
@@ -141,7 +154,7 @@ export function createWorld(
     nextItemId: 1,
     catcher: {
       x: WORLD_WIDTH / 2,
-      y: initialHeight - 56,
+      y: getCatcherY(initialHeight),
       width: preset.catcherWidth,
       height: 22,
       vx: 0,
@@ -158,6 +171,7 @@ export function createWorld(
       crownsCaught: 0,
       hazardsHit: 0,
       bestCombo: 0,
+      powersCaught: 0,
     },
     ambientStars: createAmbientStars(initialHeight),
   };
@@ -249,6 +263,7 @@ function spawnBigCallout(
 function spawnItem(world: GameWorld): void {
   const preset = DIFFICULTY_PRESETS[world.difficulty];
   const superActive = world.wasifSuperPowerTimer > 0;
+  const bonusRainActive = world.bonusRainTimer > 0;
   const levelHazardBoost = Math.min(0.14, (world.level - 1) * 0.018);
 
   const hasPowerFalling = world.items.some(
@@ -257,12 +272,12 @@ function spawnItem(world: GameWorld): void {
 
   let kind: ItemKind = 'star';
 
-  if (superActive) {
-    // Wasif Super Power: strictly Good drops only (no hazards)
+  if (superActive || bonusRainActive) {
+    // Wasif Super Power & 5s Bonus Star Rain: strictly Good drops only (no hazards)
     const lootRoll = Math.random();
-    if (lootRoll < 0.16) {
+    if (lootRoll < (bonusRainActive ? 0.14 : 0.16)) {
       kind = 'crown';
-    } else if (lootRoll < 0.48) {
+    } else if (lootRoll < (bonusRainActive ? 0.44 : 0.48)) {
       kind = 'gem';
     } else {
       kind = 'star';
@@ -408,6 +423,7 @@ export function stepWorld(
     powerVoiceLine: null,
     blockedHazard: false,
     activatedPower: null,
+    startedBonusRain: false,
   };
 
   // Screen shake & active power timers decay
@@ -425,6 +441,9 @@ export function stepWorld(
       0,
       world.wasifSuperPowerTimer - clampedDt
     );
+  }
+  if (world.bonusRainTimer > 0) {
+    world.bonusRainTimer = Math.max(0, world.bonusRainTimer - clampedDt);
   }
 
   // Catcher movement: pointer tracking takes precedence when active, keyboard otherwise
@@ -459,7 +478,11 @@ export function stepWorld(
       preset.baseSpawnInterval - (world.level - 1) * 0.045
     );
     const interval =
-      world.wasifSuperPowerTimer > 0 ? baseInterval * 0.68 : baseInterval;
+      world.bonusRainTimer > 0
+        ? baseInterval * 0.44
+        : world.wasifSuperPowerTimer > 0
+          ? baseInterval * 0.68
+          : baseInterval;
     world.spawnTimer = interval * (0.82 + Math.random() * 0.36);
   }
 
@@ -510,6 +533,7 @@ export function stepWorld(
       events.caughtKind = item.kind;
       if (item.kind === 'wasif_power') {
         world.wasifPowerTimer = WASIF_POWER_DURATION;
+        world.stats.powersCaught += 1;
         world.score += 30;
         if (world.score > world.bestScore) {
           world.bestScore = world.score;
@@ -523,6 +547,7 @@ export function stepWorld(
         spawnBigCallout(world, 'Wasif Power!', '#38BDF8', true, 38, 1.6);
       } else if (item.kind === 'wasif_super_power') {
         world.wasifSuperPowerTimer = WASIF_SUPER_POWER_DURATION;
+        world.stats.powersCaught += 1;
         world.score += 50;
         if (world.score > world.bestScore) {
           world.bestScore = world.score;
@@ -662,6 +687,27 @@ export function stepWorld(
             40,
             2.1
           );
+          if (world.level % 5 === 0) {
+            world.bonusRainTimer = BONUS_RAIN_DURATION;
+            events.startedBonusRain = true;
+            events.powerVoiceLine = 'Bonus Star Rain!';
+            // Convert falling hazards into stars so the 5s rain is pure reward
+            for (const other of world.items) {
+              if (other.kind === 'hazard') {
+                other.kind = 'star';
+                other.radius = 16;
+                spawnBurst(world, other.x, other.y, '#FBBF24', 6);
+              }
+            }
+            spawnBigCallout(
+              world,
+              '5s BONUS STAR RAIN!',
+              '#FBBF24',
+              true,
+              34,
+              1.95
+            );
+          }
         }
       }
       continue;
@@ -716,6 +762,7 @@ export function getHudSnapshot(world: GameWorld): HudSnapshot {
     multiplier: world.multiplier,
     wasifPowerTimer: world.wasifPowerTimer,
     wasifSuperPowerTimer: world.wasifSuperPowerTimer,
+    bonusRainTimer: world.bonusRainTimer,
     stats: { ...world.stats },
   };
 }

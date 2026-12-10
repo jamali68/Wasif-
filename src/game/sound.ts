@@ -15,6 +15,7 @@ class SoundEngine {
 
   private speechQueue: QueuedSpeech[] = [];
   private isSpeaking = false;
+  private currentSpeechPriority: SpeechPriority | null = null;
   private lastNormalSpokenAt = 0;
   private safetyTimer: number | null = null;
   private gapTimer: number | null = null;
@@ -109,6 +110,7 @@ class SoundEngine {
   public clearSpeech(): void {
     this.speechQueue = [];
     this.isSpeaking = false;
+    this.currentSpeechPriority = null;
     if (typeof window !== 'undefined') {
       this.clearTimers();
       if ('speechSynthesis' in window) {
@@ -173,6 +175,7 @@ class SoundEngine {
       utterance.volume = 1;
 
       this.isSpeaking = true;
+      this.currentSpeechPriority = next.priority;
 
       const finishUtterance = () => {
         if (this.safetyTimer !== null) {
@@ -180,21 +183,26 @@ class SoundEngine {
           this.safetyTimer = null;
         }
         this.isSpeaking = false;
+        this.currentSpeechPriority = null;
+        const nextDelay = this.speechQueue.some((q) => q.priority === 'high')
+          ? 40
+          : 95;
         this.gapTimer = window.setTimeout(() => {
           this.processSpeechQueue();
-        }, 110);
+        }, nextDelay);
       };
 
       utterance.onend = finishUtterance;
       utterance.onerror = finishUtterance;
 
       // Safety fallback in case browser misses onend
-      const estimatedMs = Math.max(1800, next.text.length * 85 + 900);
+      const estimatedMs = Math.max(1200, next.text.length * 75 + 600);
       this.safetyTimer = window.setTimeout(finishUtterance, estimatedMs);
 
       synth.speak(utterance);
     } catch {
       this.isSpeaking = false;
+      this.currentSpeechPriority = null;
     }
   }
 
@@ -205,6 +213,7 @@ class SoundEngine {
       pitch?: number;
       rate?: number;
       delayMs?: number;
+      interruptNormal?: boolean;
     }
   ): void {
     if (
@@ -217,6 +226,7 @@ class SoundEngine {
 
     const spokenText = text.replace(/\bWasif\b/gi, 'Wasef');
     const priority: SpeechPriority = options?.priority ?? 'normal';
+    const interruptNormal = options?.interruptNormal ?? priority === 'high';
     const item: QueuedSpeech = {
       text: spokenText,
       priority,
@@ -227,12 +237,37 @@ class SoundEngine {
     const enqueue = () => {
       if (this.muted) return;
       if (priority === 'high') {
-        // Drop stale normal chatter so high-priority announcements speak promptly without overlapping
+        // Drop stale normal chatter so power & milestone announcements speak reliably
         this.speechQueue = this.speechQueue.filter((q) => q.priority === 'high');
-        if (this.speechQueue.length >= 4) {
+        if (this.speechQueue.length >= 6) {
           this.speechQueue.shift();
         }
         this.speechQueue.push(item);
+
+        // Immediately interrupt ongoing normal chatter so powers always announce right away
+        if (
+          interruptNormal &&
+          this.isSpeaking &&
+          this.currentSpeechPriority === 'normal'
+        ) {
+          if (this.safetyTimer !== null) {
+            window.clearTimeout(this.safetyTimer);
+            this.safetyTimer = null;
+          }
+          if (this.gapTimer !== null) {
+            window.clearTimeout(this.gapTimer);
+            this.gapTimer = null;
+          }
+          this.isSpeaking = false;
+          this.currentSpeechPriority = null;
+          window.speechSynthesis.cancel();
+          const id = window.setTimeout(() => {
+            this.delayTimers.delete(id);
+            this.processSpeechQueue();
+          }, 25);
+          this.delayTimers.add(id);
+          return;
+        }
       } else {
         const now = Date.now();
         // Speak normal reactions sparingly: skip if already speaking or within 4.2s cooldown

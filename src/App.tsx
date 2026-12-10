@@ -1,25 +1,36 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   Award,
   Check,
+  Flame,
+  Globe,
   Heart,
   Lock,
+  LogIn,
   Magnet,
   Medal,
+  Palette,
   Pause,
   Pencil,
   Play,
   Plus,
   RotateCcw,
+  Share2,
   Shield,
   SkipForward,
+  Sparkles,
+  Target,
   Trash2,
   Trophy,
   Users,
+  Vibrate,
+  VibrateOff,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
+import { GlobalLeaderboardModal } from './components/GlobalLeaderboardModal';
 import {
   CrownItemIcon,
   GemItemIcon,
@@ -30,8 +41,45 @@ import {
 } from './components/ItemIcons';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { SplashScreen } from './components/SplashScreen';
 import {
+  ShareCardModal,
+  ShareCardPayload,
+} from './components/ShareCardModal';
+import { SplashScreen } from './components/SplashScreen';
+import { auth, signInWithGoogle, signOutAccount } from './firebase';
+import {
+  ensureUserProfiles,
+  GlobalLeaderboardEntry,
+  submitGlobalRun,
+} from './game/globalLeaderboard';
+import {
+  loadHapticsEnabled,
+  saveHapticsEnabled,
+  triggerHaptic,
+} from './game/haptics';
+import {
+  DailyStateSummary,
+  loadDailyState,
+  recordRunDailyProgress,
+} from './game/missions';
+import {
+  isPaddleSkinUnlocked,
+  loadSelectedPaddleSkin,
+  PADDLE_SKINS,
+  PaddleSkinId,
+  saveSelectedPaddleSkin,
+} from './game/paddleSkins';
+import {
+  isSkyThemeUnlocked,
+  loadHighestStage,
+  loadSelectedSkyTheme,
+  saveHighestStage,
+  saveSelectedSkyTheme,
+  SKY_THEMES,
+  SkyThemeId,
+} from './game/themes';
+import {
+  BONUS_RAIN_DURATION,
   createWorld,
   getHudSnapshot,
   resizeWorld,
@@ -122,6 +170,35 @@ export default function App() {
   const [difficulty, setDifficulty] = useState<Difficulty>('STANDARD');
   const [muted, setMuted] = useState<boolean>(false);
   const [showRecords, setShowRecords] = useState<boolean>(false);
+  const [showGlobalLeaderboard, setShowGlobalLeaderboard] =
+    useState<boolean>(false);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [globalProfile, setGlobalProfile] =
+    useState<GlobalLeaderboardEntry | null>(null);
+  const [authBusy, setAuthBusy] = useState<boolean>(false);
+  const [globalSyncNotice, setGlobalSyncNotice] = useState<string | null>(null);
+  const [dailyState, setDailyState] = useState<DailyStateSummary>(() =>
+    loadDailyState()
+  );
+  const [newlyCompletedMissions, setNewlyCompletedMissions] = useState<
+    string[]
+  >([]);
+  const [sharePayload, setSharePayload] = useState<ShareCardPayload | null>(
+    null
+  );
+  const [skyTheme, setSkyTheme] = useState<SkyThemeId>(() =>
+    loadSelectedSkyTheme()
+  );
+  const [paddleSkin, setPaddleSkin] = useState<PaddleSkinId>(() =>
+    loadSelectedPaddleSkin()
+  );
+  const [hapticsEnabled, setHapticsEnabled] = useState<boolean>(() =>
+    loadHapticsEnabled()
+  );
+  const [highestStage, setHighestStage] = useState<number>(() =>
+    loadHighestStage()
+  );
   const [players, setPlayers] = useState<string[]>(() => loadPlayers());
   const [playerIndex, setPlayerIndex] = useState<number>(() => {
     const initialList = loadPlayers();
@@ -142,7 +219,14 @@ export default function App() {
     const initialList = loadPlayers();
     const initialIdx = loadActivePlayerIndex(initialList.length);
     const initialPlayer = initialList[initialIdx] ?? DEFAULT_PLAYERS[0];
-    const initialWorld = createWorld('STANDARD', loadBestScore(), initialPlayer);
+    const initialWorld = createWorld(
+      'STANDARD',
+      loadBestScore(),
+      initialPlayer,
+      WORLD_HEIGHT,
+      loadSelectedSkyTheme(),
+      loadSelectedPaddleSkin()
+    );
     return getHudSnapshot(initialWorld);
   });
 
@@ -154,10 +238,17 @@ export default function App() {
       'STANDARD',
       loadBestScore(),
       loadPlayers()[loadActivePlayerIndex(loadPlayers().length)] ??
-        DEFAULT_PLAYERS[0]
+        DEFAULT_PLAYERS[0],
+      WORLD_HEIGHT,
+      loadSelectedSkyTheme(),
+      loadSelectedPaddleSkin()
     )
   );
   const gameStateRef = useRef<GameState>('TITLE_MENU');
+  const showRecordsRef = useRef<boolean>(false);
+  const showGlobalRef = useRef<boolean>(false);
+  const hapticsEnabledRef = useRef<boolean>(hapticsEnabled);
+  const firebaseUserRef = useRef<User | null>(null);
   const playersRef = useRef<string[]>(players);
   const playerIndexRef = useRef<number>(playerIndex);
   const inputRef = useRef<InputState>({
@@ -171,6 +262,18 @@ export default function App() {
   }, [gameState]);
 
   useEffect(() => {
+    showRecordsRef.current = showRecords;
+  }, [showRecords]);
+
+  useEffect(() => {
+    showGlobalRef.current = showGlobalLeaderboard;
+  }, [showGlobalLeaderboard]);
+
+  useEffect(() => {
+    hapticsEnabledRef.current = hapticsEnabled;
+  }, [hapticsEnabled]);
+
+  useEffect(() => {
     playersRef.current = players;
   }, [players]);
 
@@ -178,6 +281,52 @@ export default function App() {
     playerIndexRef.current = playerIndex;
     saveActivePlayerIndex(playerIndex);
   }, [playerIndex]);
+
+  // Firebase Auth readiness gate & lightweight profile sync
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      firebaseUserRef.current = user;
+      setFirebaseUser(user);
+      setAuthReady(true);
+      if (user && user.emailVerified) {
+        void ensureUserProfiles(user)
+          .then((profile) => {
+            setGlobalProfile(profile);
+          })
+          .catch(() => {
+            // Keep game playable offline even if profile sync fails
+          });
+      } else {
+        setGlobalProfile(null);
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    setAuthBusy(true);
+    try {
+      const signedInUser = await signInWithGoogle();
+      if (signedInUser.emailVerified) {
+        const profile = await ensureUserProfiles(signedInUser);
+        setGlobalProfile(profile);
+      }
+    } catch {
+      // Popup closed or blocked; ignore cleanly without crashing gameplay
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const handleGoogleSignOut = useCallback(async () => {
+    setAuthBusy(true);
+    try {
+      await signOutAccount();
+      setGlobalProfile(null);
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
 
   const syncHudFromWorld = useCallback((world: GameWorld) => {
     setHud(getHudSnapshot(world));
@@ -207,18 +356,36 @@ export default function App() {
         selectedDifficulty,
         best,
         activePlayer,
-        logicalHeightRef.current
+        logicalHeightRef.current,
+        skyTheme,
+        paddleSkin
       );
       worldRef.current = freshWorld;
       inputRef.current = { left: false, right: false, pointerX: null };
       soundEngine.clearSpeech();
       setIsEditingPlayers(false);
       setShowRecords(false);
+      setShowGlobalLeaderboard(false);
+      setSharePayload(null);
+      setNewlyCompletedMissions([]);
+      setGlobalSyncNotice(null);
       syncHudFromWorld(freshWorld);
       setGameState('PLAYING');
     },
-    [difficulty, syncHudFromWorld]
+    [difficulty, paddleSkin, skyTheme, syncHudFromWorld]
   );
+
+  const selectSkyTheme = useCallback((nextTheme: SkyThemeId) => {
+    setSkyTheme(nextTheme);
+    saveSelectedSkyTheme(nextTheme);
+    worldRef.current.skyTheme = nextTheme;
+  }, []);
+
+  const selectPaddleSkin = useCallback((nextSkin: PaddleSkinId) => {
+    setPaddleSkin(nextSkin);
+    saveSelectedPaddleSkin(nextSkin);
+    worldRef.current.paddleSkin = nextSkin;
+  }, []);
 
   const selectPlayer = useCallback((index: number) => {
     soundEngine.unlock();
@@ -336,14 +503,32 @@ export default function App() {
     });
   }, []);
 
-  // Main 60fps animation & simulation loop
+  const toggleHaptics = useCallback(() => {
+    setHapticsEnabled((prev) => {
+      const next = !prev;
+      saveHapticsEnabled(next);
+      if (next) {
+        triggerHaptic(true, 18);
+      }
+      return next;
+    });
+  }, []);
+
+  // Battery-efficient canvas loop: runs continuously ONLY while actively PLAYING & visible
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
     let hudAccumulator = 0;
+    let disposed = false;
 
-    const frame = (now: number) => {
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
+    const shouldKeepRunning = () =>
+      gameStateRef.current === 'PLAYING' &&
+      !document.hidden &&
+      !showRecordsRef.current &&
+      !showGlobalRef.current;
+
+    const renderSingleFrame = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
       lastTime = now;
 
       const world = worldRef.current;
@@ -358,26 +543,36 @@ export default function App() {
           soundEngine.playCatch(events.comboCount, true);
         } else if (events.caughtKind === 'crown') {
           soundEngine.playCrown();
+          triggerHaptic(hapticsEnabledRef.current, 18);
         } else if (events.caughtKind === 'hazard' && !events.blockedHazard) {
           soundEngine.playHazard();
+          triggerHaptic(hapticsEnabledRef.current, [45, 30, 60]);
         }
 
         if (events.blockedHazard) {
           soundEngine.playShieldBlock();
+          triggerHaptic(hapticsEnabledRef.current, 16);
         }
 
         if (events.activatedPower) {
           soundEngine.playPowerUp(
             events.activatedPower === 'wasif_super_power'
           );
+          triggerHaptic(hapticsEnabledRef.current, [24, 35, 36]);
         }
 
         if (events.leveledUp) {
           soundEngine.playLevelUp();
+          setHighestStage(saveHighestStage(world.level));
+          triggerHaptic(
+            hapticsEnabledRef.current,
+            events.startedBonusRain ? [26, 35, 30, 35, 45] : [22, 32, 48]
+          );
         }
 
         if (events.gameOver) {
           saveBestScore(world.bestScore);
+          setHighestStage(saveHighestStage(world.level));
           soundEngine.playGameOver();
 
           const finishedPlayer = world.playerName;
@@ -415,6 +610,35 @@ export default function App() {
             return updated;
           });
 
+          const signedInUser = firebaseUserRef.current;
+          if (signedInUser && signedInUser.emailVerified) {
+            setGlobalSyncNotice('Syncing score to Global Top 1000...');
+            void submitGlobalRun(signedInUser, world.score, world.level)
+              .then((updatedProfile) => {
+                setGlobalProfile(updatedProfile);
+                setGlobalSyncNotice(
+                  `Saved to Global Top 1000 (Best ${updatedProfile.bestScore} · Lv ${updatedProfile.bestLevel})`
+                );
+              })
+              .catch(() => {
+                setGlobalSyncNotice(
+                  'Saved locally (Global sync paused offline or quota limit)'
+                );
+              });
+          } else {
+            setGlobalSyncNotice(null);
+          }
+
+          const dailyResult = recordRunDailyProgress(
+            world.stats,
+            world.score,
+            world.level
+          );
+          setDailyState(dailyResult.summary);
+          setNewlyCompletedMissions(
+            dailyResult.newlyCompleted.map((m) => m.title)
+          );
+
           playerIndexRef.current = nextIdx;
           setPlayerIndex(nextIdx);
 
@@ -431,7 +655,7 @@ export default function App() {
           if (events.powerVoiceLine) {
             soundEngine.speakPhrase(events.powerVoiceLine, {
               priority: 'high',
-              delayMs: 160,
+              interruptNormal: true,
             });
           }
           if (events.voiceLine) {
@@ -455,8 +679,6 @@ export default function App() {
             syncHudFromWorld(world);
           }
         }
-      } else if (currentState === 'TITLE_MENU') {
-        world.elapsed += dt;
       }
 
       const container = arenaContainerRef.current;
@@ -473,9 +695,10 @@ export default function App() {
             resizeWorld(world, dynamicHeight);
           }
         }
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const targetW = WORLD_WIDTH * dpr;
-        const targetH = world.height * dpr;
+        // Cap DPR at 1.5 to cut GPU fill battery usage ~44% on dense screens
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        const targetW = Math.round(WORLD_WIDTH * dpr);
+        const targetH = Math.round(world.height * dpr);
         if (canvas.width !== targetW || canvas.height !== targetH) {
           canvas.width = targetW;
           canvas.height = targetH;
@@ -488,13 +711,67 @@ export default function App() {
           ctx.restore();
         }
       }
-
-      rafId = window.requestAnimationFrame(frame);
     };
 
-    rafId = window.requestAnimationFrame(frame);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [syncHudFromWorld]);
+    const tick = (now: number) => {
+      if (disposed) return;
+      rafId = 0;
+      renderSingleFrame(now);
+      if (shouldKeepRunning()) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const startOrPaintOnce = () => {
+      if (disposed) return;
+      lastTime = performance.now();
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (!document.hidden) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        if (gameStateRef.current === 'PLAYING') {
+          setGameState('PAUSED');
+        }
+      } else {
+        startOrPaintOnce();
+      }
+    };
+
+    const onResize = () => {
+      if (!shouldKeepRunning()) {
+        startOrPaintOnce();
+      }
+    };
+
+    startOrPaintOnce();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('resize', onResize);
+
+    return () => {
+      disposed = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [
+    syncHudFromWorld,
+    gameState,
+    showRecords,
+    showGlobalLeaderboard,
+    skyTheme,
+    paddleSkin,
+  ]);
 
   // Keyboard controls
   useEffect(() => {
@@ -514,6 +791,16 @@ export default function App() {
         inputRef.current.right = true;
         inputRef.current.pointerX = null;
       } else if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
+        if (sharePayload) {
+          e.preventDefault();
+          setSharePayload(null);
+          return;
+        }
+        if (showGlobalLeaderboard) {
+          e.preventDefault();
+          setShowGlobalLeaderboard(false);
+          return;
+        }
         if (showRecords) {
           e.preventDefault();
           setShowRecords(false);
@@ -546,7 +833,7 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [showRecords, togglePause]);
+  }, [showRecords, showGlobalLeaderboard, sharePayload, togglePause]);
 
   const updatePointerX = (clientX: number) => {
     const canvas = canvasRef.current;
@@ -559,6 +846,7 @@ export default function App() {
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (gameStateRef.current !== 'PLAYING') return;
+    soundEngine.unlock();
     e.currentTarget.setPointerCapture(e.pointerId);
     updatePointerX(e.clientX);
   };
@@ -582,7 +870,7 @@ export default function App() {
       : currentPlayer;
 
   return (
-    <div className="h-[100dvh] w-full overflow-hidden bg-[#091024] text-slate-100 flex flex-col items-center px-0 sm:px-5 pt-2 sm:pt-3 pb-0 sm:pb-4 select-none">
+    <div className="h-[100dvh] w-full overflow-hidden bg-[#091024] text-slate-100 flex flex-col items-center px-0 sm:px-5 pt-2 sm:pt-3 pb-[max(18px,env(safe-area-inset-bottom))] sm:pb-4 select-none">
       {/* Top Bar / Clean Responsive HUD */}
       <header className="w-full max-w-[1060px] shrink-0 flex flex-col gap-1.5 px-3 sm:px-0 pb-2 sm:pb-2.5 border-b border-slate-800/80">
         <div className="w-full flex items-center justify-between gap-2 sm:gap-4">
@@ -671,6 +959,33 @@ export default function App() {
                 if (gameState === 'PLAYING') {
                   setGameState('PAUSED');
                 }
+                setShowGlobalLeaderboard(true);
+              }}
+              aria-label="Global Top 1000 Leaderboard"
+              className={`h-8 sm:h-10 px-2 sm:px-3 flex items-center justify-center gap-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                showGlobalLeaderboard
+                  ? 'bg-amber-500 border-amber-400 text-slate-950 font-semibold'
+                  : 'bg-[#17213E] border-slate-700/70 text-slate-200 hover:bg-slate-700/70 hover:text-white'
+              }`}
+            >
+              {firebaseUser?.photoURL ? (
+                <img
+                  src={firebaseUser.photoURL}
+                  alt={firebaseUser.displayName ?? 'Profile'}
+                  referrerPolicy="no-referrer"
+                  className="w-4 h-4 rounded-full object-cover border border-amber-400/60"
+                />
+              ) : (
+                <Globe className="w-4 h-4 text-sky-300" />
+              )}
+              <span className="hidden sm:inline">Global</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (gameState === 'PLAYING') {
+                  setGameState('PAUSED');
+                }
                 setShowRecords((prev) => !prev);
               }}
               aria-label="Score Records and Top 3"
@@ -682,6 +997,28 @@ export default function App() {
             >
               <Trophy className="w-4 h-4" />
               <span className="hidden sm:inline">Records</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleHaptics}
+              aria-label={
+                hapticsEnabled
+                  ? 'Disable haptic vibration'
+                  : 'Enable haptic vibration'
+              }
+              title={hapticsEnabled ? 'Vibration On' : 'Vibration Off'}
+              className={`w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                hapticsEnabled
+                  ? 'bg-[#17213E] border-slate-700/70 text-emerald-300 hover:bg-slate-700/70 hover:text-white'
+                  : 'bg-[#17213E] border-slate-700/70 text-slate-500 hover:bg-slate-700/70 hover:text-slate-200'
+              }`}
+            >
+              {hapticsEnabled ? (
+                <Vibrate className="w-4 h-4" />
+              ) : (
+                <VibrateOff className="w-4 h-4" />
+              )}
             </button>
 
             <button
@@ -774,11 +1111,38 @@ export default function App() {
 
               {/* Top Active Power Name & Live Countdown Timer */}
               {(gameState === 'PLAYING' || gameState === 'PAUSED') &&
-                (hud.wasifPowerTimer > 0 || hud.wasifSuperPowerTimer > 0) && (
+                (hud.wasifPowerTimer > 0 ||
+                  hud.wasifSuperPowerTimer > 0 ||
+                  hud.bonusRainTimer > 0) && (
                   <div
                     aria-live="polite"
                     className="pointer-events-none absolute top-10 inset-x-3 flex flex-wrap items-center justify-center gap-2"
                   >
+                    {hud.bonusRainTimer > 0 && (
+                      <div className="bg-[#091024]/90 border border-amber-400/70 rounded-lg px-2.5 py-1 shadow-lg min-w-[158px]">
+                        <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                          <span className="inline-flex items-center gap-1 text-amber-300 whitespace-nowrap">
+                            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Bonus Star Rain</span>
+                          </span>
+                          <span className="font-mono-tabular text-emerald-300">
+                            {hud.bonusRainTimer.toFixed(1)}s
+                          </span>
+                        </div>
+                        <div className="mt-1 h-1 w-full rounded-full bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full bg-gradient-to-r from-amber-400 to-yellow-200 transition-[width] duration-100"
+                            style={{
+                              width: `${Math.min(
+                                100,
+                                (hud.bonusRainTimer / BONUS_RAIN_DURATION) * 100
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
                     {hud.wasifPowerTimer > 0 && (
                       <div className="bg-[#091024]/88 border border-sky-400/60 rounded-lg px-2.5 py-1 shadow-lg min-w-[148px]">
                         <div className="flex items-center justify-between gap-2 text-xs font-semibold">
@@ -838,7 +1202,9 @@ export default function App() {
               {gameState === 'PLAYING' && hud.combo >= 2 && (
                 <div
                   className={`pointer-events-none absolute left-4 flex items-baseline gap-2 text-xs font-mono-tabular text-amber-300 ${
-                    hud.wasifPowerTimer > 0 || hud.wasifSuperPowerTimer > 0
+                    hud.wasifPowerTimer > 0 ||
+                    hud.wasifSuperPowerTimer > 0 ||
+                    hud.bonusRainTimer > 0
                       ? 'top-[76px]'
                       : 'top-10'
                   }`}
@@ -1095,6 +1461,171 @@ export default function App() {
                     </div>
                   </div>
 
+                  {/* Mobile / Menu Daily Missions & Streak Compact Card */}
+                  <div className="lg:hidden w-full max-w-sm bg-[#17213E] border border-slate-700/70 rounded-xl p-3 mb-4 text-left">
+                    <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-700/60">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+                        <Target className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>
+                          Daily Missions ({dailyState.completedCount}/3)
+                        </span>
+                      </div>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-400/40 text-[10px] font-semibold text-amber-300">
+                        <Flame className="w-3 h-3 text-amber-400" />
+                        <span>
+                          {dailyState.streakCount}d ·{' '}
+                          {dailyState.streakBadge.label}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {dailyState.missions.map((m) => (
+                        <div
+                          key={m.id}
+                          className="flex items-center justify-between gap-2 text-[11px]"
+                        >
+                          <span
+                            className={`truncate ${
+                              m.completed
+                                ? 'text-emerald-300 font-medium line-through decoration-emerald-500/60'
+                                : 'text-slate-300'
+                            }`}
+                          >
+                            {m.title}
+                          </span>
+                          <span
+                            className={`font-mono-tabular shrink-0 ${
+                              m.completed
+                                ? 'text-emerald-400 font-semibold'
+                                : 'text-slate-400'
+                            }`}
+                          >
+                            {m.completed ? 'Done' : `${m.current}/${m.target}`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Sky Theme Selector (Menu) */}
+                  <div className="w-full max-w-sm bg-[#17213E] border border-slate-700/70 rounded-xl p-3 mb-4 text-left">
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+                        <Palette className="w-3.5 h-3.5 text-sky-300" />
+                        <span>Sky Theme</span>
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        Unlock via Stage or Score
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {SKY_THEMES.map((t) => {
+                        const unlocked = isSkyThemeUnlocked(
+                          t,
+                          Math.max(highestStage, globalProfile?.bestLevel ?? 1),
+                          Math.max(hud.bestScore, globalProfile?.bestScore ?? 0)
+                        );
+                        const active = skyTheme === t.id;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            disabled={!unlocked}
+                            onClick={() => selectSkyTheme(t.id)}
+                            title={
+                              unlocked
+                                ? t.name
+                                : `Reach Stage ${t.unlockStage} or ${t.unlockScore} pts to unlock`
+                            }
+                            className={`flex flex-col items-center gap-1 p-1.5 rounded-lg border text-[10px] font-medium transition-all ${
+                              active
+                                ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                                : unlocked
+                                  ? 'bg-[#091024]/70 border-slate-700/60 text-slate-300 hover:border-slate-500'
+                                  : 'bg-[#091024]/40 border-slate-800/70 text-slate-500 opacity-70 cursor-not-allowed'
+                            }`}
+                          >
+                            <span
+                              className="w-full h-5 rounded flex items-center justify-center border border-white/15"
+                              style={{ background: t.previewGradient }}
+                            >
+                              {!unlocked && (
+                                <Lock
+                                  className="w-2.5 h-2.5 text-white/80"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </span>
+                            <span className="truncate w-full text-center">
+                              {t.name}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Paddle Skin Selector (Menu) */}
+                  <div className="w-full max-w-sm bg-[#17213E] border border-slate-700/70 rounded-xl p-3 mb-4 text-left">
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                        <span>Paddle Skin</span>
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        5s Star Rain every 5th Stage
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {PADDLE_SKINS.map((s) => {
+                        const unlocked = isPaddleSkinUnlocked(
+                          s,
+                          Math.max(highestStage, globalProfile?.bestLevel ?? 1),
+                          Math.max(hud.bestScore, globalProfile?.bestScore ?? 0)
+                        );
+                        const active = paddleSkin === s.id;
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            disabled={!unlocked}
+                            onClick={() => selectPaddleSkin(s.id)}
+                            title={
+                              unlocked
+                                ? s.name
+                                : `Reach Stage ${s.unlockStage} or ${s.unlockScore} pts to unlock`
+                            }
+                            className={`flex flex-col items-center gap-1 p-1.5 rounded-lg border text-[10px] font-medium transition-all ${
+                              active
+                                ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                                : unlocked
+                                  ? 'bg-[#091024]/70 border-slate-700/60 text-slate-300 hover:border-slate-500'
+                                  : 'bg-[#091024]/40 border-slate-800/70 text-slate-500 opacity-70 cursor-not-allowed'
+                            }`}
+                          >
+                            <span
+                              className="w-full h-3.5 rounded-full flex items-center justify-center border"
+                              style={{
+                                background: s.previewGradient,
+                                borderColor: s.borderColor,
+                              }}
+                            >
+                              {!unlocked && (
+                                <Lock
+                                  className="w-2.5 h-2.5 text-white/90"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </span>
+                            <span className="truncate w-full text-center">
+                              {s.name}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   {/* Difficulty Segmented Selector */}
                   <div className="w-full max-w-sm mb-4">
                     <div className="grid grid-cols-3 gap-1 p-1 bg-[#17213E] border border-slate-700/70 rounded-lg">
@@ -1247,6 +1778,75 @@ export default function App() {
                     >
                       Menu
                     </button>
+                  </div>
+
+                  <div className="mt-3 flex flex-col items-center gap-2 w-full max-w-xs">
+                    {newlyCompletedMissions.length > 0 && (
+                      <div className="w-full rounded-lg bg-emerald-500/15 border border-emerald-400/45 px-3 py-1.5 text-[11px] text-emerald-200 font-medium">
+                        Mission Complete: {newlyCompletedMissions.join(' · ')}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSharePayload({
+                          playerName: lastFinishedPlayer,
+                          score: hud.score,
+                          bestScore: Math.max(hud.bestScore, hud.score),
+                          level: hud.level,
+                          goodDrops:
+                            hud.stats.starsCaught +
+                            hud.stats.gemsCaught +
+                            hud.stats.crownsCaught,
+                          bestCombo: hud.stats.bestCombo,
+                          streakCount: dailyState.streakCount,
+                          streakLabel: dailyState.streakBadge.label,
+                          playerCode: globalProfile?.playerCode ?? null,
+                          photoURL:
+                            globalProfile?.photoURL ??
+                            firebaseUser?.photoURL ??
+                            null,
+                          topRankLabel: lastFinishedRank
+                            ? `Top #${lastFinishedRank} Record`
+                            : null,
+                        })
+                      }
+                      className="w-full h-9 inline-flex items-center justify-center gap-2 rounded-xl bg-[#25D366] hover:bg-[#22c55e] text-slate-950 font-semibold text-xs sm:text-sm shadow-md transition-colors"
+                    >
+                      <Share2 className="w-4 h-4" />
+                      <span>Share Victory Card (WhatsApp)</span>
+                    </button>
+
+                    {globalSyncNotice && (
+                      <p className="text-[11px] text-emerald-300 font-medium">
+                        {globalSyncNotice}
+                      </p>
+                    )}
+                    {firebaseUser ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowGlobalLeaderboard(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#17213E]/90 border border-sky-500/40 text-xs font-medium text-sky-300 hover:text-white transition-colors"
+                      >
+                        <Globe className="w-3.5 h-3.5" />
+                        <span>View Global Top 1000 &amp; Badges</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleGoogleSignIn}
+                        disabled={authBusy}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#17213E]/90 border border-amber-500/40 text-xs font-medium text-amber-300 hover:text-white disabled:opacity-50 transition-colors"
+                      >
+                        <LogIn className="w-3.5 h-3.5" />
+                        <span>
+                          {authBusy
+                            ? 'Signing in...'
+                            : 'Sign in with Google for Global Top 1000'}
+                        </span>
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -1652,6 +2252,132 @@ export default function App() {
               )}
             </section>
 
+            {/* Desktop Sky Theme Picker */}
+            <section className="bg-[#17213E] border border-slate-700/70 rounded-2xl p-4">
+              <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-slate-700/60">
+                <div className="flex items-center gap-2">
+                  <Palette className="w-4 h-4 text-sky-300" aria-hidden="true" />
+                  <h2 className="font-display text-sm font-semibold text-slate-100">
+                    Sky Themes
+                  </h2>
+                </div>
+                <span className="text-[11px] text-slate-400">
+                  Best Stg {Math.max(highestStage, globalProfile?.bestLevel ?? 1)}
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {SKY_THEMES.map((t) => {
+                  const unlocked = isSkyThemeUnlocked(
+                    t,
+                    Math.max(highestStage, globalProfile?.bestLevel ?? 1),
+                    Math.max(hud.bestScore, globalProfile?.bestScore ?? 0)
+                  );
+                  const active = skyTheme === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      disabled={!unlocked}
+                      onClick={() => selectSkyTheme(t.id)}
+                      title={
+                        unlocked
+                          ? t.name
+                          : `Reach Stage ${t.unlockStage} or ${t.unlockScore} pts to unlock`
+                      }
+                      className={`flex flex-col items-center gap-1 p-1.5 rounded-lg border text-[10px] font-medium transition-all ${
+                        active
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                          : unlocked
+                            ? 'bg-[#091024]/70 border-slate-700/60 text-slate-300 hover:border-slate-500'
+                            : 'bg-[#091024]/40 border-slate-800/70 text-slate-500 opacity-70 cursor-not-allowed'
+                      }`}
+                    >
+                      <span
+                        className="w-full h-5 rounded flex items-center justify-center border border-white/15"
+                        style={{ background: t.previewGradient }}
+                      >
+                        {!unlocked && (
+                          <Lock
+                            className="w-2.5 h-2.5 text-white/80"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </span>
+                      <span className="truncate w-full text-center">
+                        {t.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Desktop Paddle Skin Picker */}
+            <section className="bg-[#17213E] border border-slate-700/70 rounded-2xl p-4">
+              <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-slate-700/60">
+                <div className="flex items-center gap-2">
+                  <Sparkles
+                    className="w-4 h-4 text-amber-300"
+                    aria-hidden="true"
+                  />
+                  <h2 className="font-display text-sm font-semibold text-slate-100">
+                    Paddle Skins
+                  </h2>
+                </div>
+                <span className="text-[11px] text-slate-400">
+                  Best {Math.max(hud.bestScore, globalProfile?.bestScore ?? 0)}
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {PADDLE_SKINS.map((s) => {
+                  const unlocked = isPaddleSkinUnlocked(
+                    s,
+                    Math.max(highestStage, globalProfile?.bestLevel ?? 1),
+                    Math.max(hud.bestScore, globalProfile?.bestScore ?? 0)
+                  );
+                  const active = paddleSkin === s.id;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      disabled={!unlocked}
+                      onClick={() => selectPaddleSkin(s.id)}
+                      title={
+                        unlocked
+                          ? s.name
+                          : `Reach Stage ${s.unlockStage} or ${s.unlockScore} pts to unlock`
+                      }
+                      className={`flex flex-col items-center gap-1 p-1.5 rounded-lg border text-[10px] font-medium transition-all ${
+                        active
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                          : unlocked
+                            ? 'bg-[#091024]/70 border-slate-700/60 text-slate-300 hover:border-slate-500'
+                            : 'bg-[#091024]/40 border-slate-800/70 text-slate-500 opacity-70 cursor-not-allowed'
+                      }`}
+                    >
+                      <span
+                        className="w-full h-3.5 rounded-full flex items-center justify-center border"
+                        style={{
+                          background: s.previewGradient,
+                          borderColor: s.borderColor,
+                        }}
+                      >
+                        {!unlocked && (
+                          <Lock
+                            className="w-2.5 h-2.5 text-white/90"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </span>
+                      <span className="truncate w-full text-center">
+                        {s.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
             {/* Compact Drop Guide */}
             <section className="bg-[#17213E] border border-slate-700/70 rounded-2xl p-4">
               <h2 className="font-display text-sm font-semibold text-slate-100 pb-2.5 mb-3 border-b border-slate-700/60">
@@ -1690,10 +2416,81 @@ export default function App() {
                 </div>
               </div>
             </section>
+
+            {/* Desktop Daily Missions & Streak Card */}
+            <section className="bg-[#17213E] border border-slate-700/70 rounded-2xl p-4">
+              <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-slate-700/60">
+                <div className="flex items-center gap-2">
+                  <Target className="w-4 h-4 text-emerald-400" />
+                  <h2 className="font-display text-sm font-semibold text-slate-100">
+                    Daily Missions ({dailyState.completedCount}/3)
+                  </h2>
+                </div>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-400/40 text-[11px] font-semibold text-amber-300">
+                  <Flame className="w-3 h-3 text-amber-400" />
+                  <span>{dailyState.streakCount}d Streak</span>
+                </span>
+              </div>
+              <div className="space-y-2.5">
+                {dailyState.missions.map((m) => {
+                  const pct = Math.min(
+                    100,
+                    Math.round((m.current / m.target) * 100)
+                  );
+                  return (
+                    <div key={m.id} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span
+                          className={
+                            m.completed
+                              ? 'text-emerald-300 font-semibold'
+                              : 'text-slate-200'
+                          }
+                        >
+                          {m.title}
+                        </span>
+                        <span className="font-mono-tabular text-[11px] text-slate-400 shrink-0">
+                          {m.completed ? '✓ Done' : `${m.current}/${m.target}`}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-[#091024] overflow-hidden">
+                        <div
+                          className={`h-full transition-[width] duration-200 ${
+                            m.completed ? 'bg-emerald-400' : 'bg-amber-400'
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="mt-3 pt-2.5 border-t border-slate-700/60 flex items-center justify-between text-[11px] text-slate-400">
+                <span>Streak Badge</span>
+                <span className="font-semibold text-amber-300">
+                  {dailyState.streakBadge.label}
+                </span>
+              </div>
+            </section>
           </aside>
         </div>
       </main>
       <OfflineIndicator />
+      <GlobalLeaderboardModal
+        isOpen={showGlobalLeaderboard}
+        onClose={() => setShowGlobalLeaderboard(false)}
+        user={firebaseUser}
+        authReady={authReady}
+        myProfile={globalProfile}
+        authBusy={authBusy}
+        onSignIn={handleGoogleSignIn}
+        onSignOut={handleGoogleSignOut}
+      />
+      <ShareCardModal
+        isOpen={sharePayload !== null}
+        onClose={() => setSharePayload(null)}
+        payload={sharePayload}
+      />
       {showSplash && <SplashScreen onDone={() => setShowSplash(false)} />}
     </div>
   );

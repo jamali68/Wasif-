@@ -1,3 +1,5 @@
+import { getPaddleSkin } from './paddleSkins';
+import { getSkyTheme } from './themes';
 import { FallingItem, GameWorld } from './types';
 
 function drawStarShape(
@@ -267,13 +269,35 @@ export function renderWorld(
     ctx.translate(dx, dy);
   }
 
-  // Deep Velvet Night Sky Arena Background
+  const theme = getSkyTheme(world.skyTheme);
+
+  // Night Sky Arena Background based on selected Sky Theme
   const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
-  bgGrad.addColorStop(0, '#091024');
-  bgGrad.addColorStop(0.65, '#0F1B3A');
-  bgGrad.addColorStop(1, '#17254C');
+  bgGrad.addColorStop(0, theme.skyStops[0]);
+  bgGrad.addColorStop(0.65, theme.skyStops[1]);
+  bgGrad.addColorStop(1, theme.skyStops[2]);
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, width, height);
+
+  // Subtle aurora / nebula shimmer band for themed skies (single lightweight fill)
+  if (theme.auroraBandColor) {
+    const bandGrad = ctx.createLinearGradient(0, height * 0.12, width, height * 0.55);
+    bandGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    bandGrad.addColorStop(0.5, theme.auroraBandColor);
+    bandGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = bandGrad;
+    ctx.fillRect(0, height * 0.1, width, height * 0.48);
+  }
+
+  // Subtle golden zenith shimmer during 5-second Bonus Star Rain
+  if (world.bonusRainTimer > 0) {
+    const rainAlpha = Math.min(0.18, 0.1 + 0.06 * Math.sin(world.elapsed * 8));
+    const rainGrad = ctx.createLinearGradient(0, 0, 0, height * 0.55);
+    rainGrad.addColorStop(0, `rgba(251, 191, 36, ${rainAlpha.toFixed(3)})`);
+    rainGrad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    ctx.fillStyle = rainGrad;
+    ctx.fillRect(0, 0, width, height * 0.55);
+  }
 
   // Subtle horizon atmospheric glow behind catcher track
   const horizonGlow = ctx.createRadialGradient(
@@ -284,10 +308,11 @@ export function renderWorld(
     world.catcher.y + 10,
     260
   );
-  horizonGlow.addColorStop(0, 'rgba(245, 158, 11, 0.12)');
+  horizonGlow.addColorStop(0, theme.horizonColor);
   horizonGlow.addColorStop(1, 'rgba(15, 27, 58, 0)');
   ctx.fillStyle = horizonGlow;
-  ctx.fillRect(0, height - 220, width, 220);
+  const glowTop = Math.max(0, world.catcher.y - 260);
+  ctx.fillRect(0, glowTop, width, height - glowTop);
 
   // Subtle catch lane guide line
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
@@ -348,7 +373,7 @@ export function renderWorld(
   for (const s of world.ambientStars) {
     const twinkle =
       0.55 + 0.45 * Math.sin(world.elapsed * s.twinkleSpeed + s.x);
-    ctx.fillStyle = `rgba(226, 232, 240, ${(s.alpha * twinkle).toFixed(3)})`;
+    ctx.fillStyle = `rgba(${theme.starRgb}, ${(s.alpha * twinkle).toFixed(3)})`;
     ctx.beginPath();
     ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
     ctx.fill();
@@ -465,14 +490,15 @@ export function renderWorld(
   }
 
   ctx.save();
+  const skin = getPaddleSkin(world.paddleSkin);
   const isFlashing = catcher.flashTimer > 0;
   const paddleGrad = ctx.createLinearGradient(0, cy, 0, cy + catcher.height);
   if (isFlashing) {
     paddleGrad.addColorStop(0, catcher.flashColor);
-    paddleGrad.addColorStop(1, '#1E293B');
+    paddleGrad.addColorStop(1, skin.bodyStops[1]);
   } else {
-    paddleGrad.addColorStop(0, '#334155');
-    paddleGrad.addColorStop(1, '#1E293B');
+    paddleGrad.addColorStop(0, skin.bodyStops[0]);
+    paddleGrad.addColorStop(1, skin.bodyStops[1]);
   }
   ctx.fillStyle = paddleGrad;
   ctx.strokeStyle = isFlashing
@@ -481,7 +507,7 @@ export function renderWorld(
       ? '#38BDF8'
       : world.wasifSuperPowerTimer > 0
         ? '#E879F9'
-        : '#F59E0B';
+        : skin.borderColor;
   ctx.lineWidth = 2.5;
 
   ctx.beginPath();
@@ -494,7 +520,7 @@ export function renderWorld(
     ? 'rgba(255,255,255,0.5)'
     : world.wasifPowerTimer > 0
       ? 'rgba(56, 189, 248, 0.45)'
-      : 'rgba(245, 158, 11, 0.35)';
+      : skin.trimColor;
   ctx.beginPath();
   ctx.roundRect(cx + 10, cy + 3.5, catcher.width - 20, 4, 2);
   ctx.fill();
@@ -503,7 +529,7 @@ export function renderWorld(
     ? '#F8FAFC'
     : world.wasifPowerTimer > 0
       ? '#7DD3FC'
-      : '#FBBF24';
+      : skin.bumperColor;
   ctx.beginPath();
   ctx.arc(cx + 9, catcher.y, 2.5, 0, Math.PI * 2);
   ctx.arc(cx + catcher.width - 9, catcher.y, 2.5, 0, Math.PI * 2);

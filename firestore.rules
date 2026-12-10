@@ -1,0 +1,228 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all reads and writes by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Shared Zero-Trust Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll([
+          'uid',
+          'playerCode',
+          'displayName',
+          'photoURL',
+          'bestScore',
+          'bestLevel',
+          'lastScore',
+          'lastLevel',
+          'gamesPlayed',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'playerCode',
+          'displayName',
+          'photoURL',
+          'bestScore',
+          'bestLevel',
+          'lastScore',
+          'lastLevel',
+          'gamesPlayed',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.playerCode is string
+        && data.playerCode.size() >= 7
+        && data.playerCode.size() <= 12
+        && data.playerCode.matches('^WG-[A-Z0-9]{4,9}$')
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 40
+        && data.photoURL is string
+        && data.photoURL.size() <= 512
+        && data.photoURL.matches('^(|https://.*)$')
+        && data.bestScore is int
+        && data.bestScore >= 0
+        && data.bestScore <= 10000000
+        && data.bestLevel is int
+        && data.bestLevel >= 1
+        && data.bestLevel <= 500
+        && data.lastScore is int
+        && data.lastScore >= 0
+        && data.lastScore <= 10000000
+        && data.lastScore <= data.bestScore
+        && data.lastLevel is int
+        && data.lastLevel >= 1
+        && data.lastLevel <= 500
+        && data.lastLevel <= data.bestLevel
+        && data.gamesPlayed is int
+        && data.gamesPlayed >= 0
+        && data.gamesPlayed <= 1000000
+        && data.isPublic is bool
+        && data.isPublic == true
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateUserProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 40
+        && data.photoURL is string
+        && data.photoURL.size() <= 512
+        && data.photoURL.matches('^(|https://.*)$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Public Non-PII Global Leaderboard Collection
+    // -------------------------------------------------------------------------
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId)
+        && isSignedIn()
+        && existing().isPublic == true;
+
+      allow list: if isSignedIn()
+        && existing().bestScore >= 0
+        && existing().bestScore <= 10000000
+        && request.query.limit != null
+        && request.query.limit <= 100;
+
+      allow create: if isValidId(userId)
+        && isEmailVerified()
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming())
+        && incoming().gamesPlayed <= 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isEmailVerified()
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming())
+        && incoming().uid == existing().uid
+        && incoming().playerCode == existing().playerCode
+        && incoming().isPublic == existing().isPublic
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Sync display name & profile photo only
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'photoURL',
+            'updatedAt'
+          ])
+          ||
+          // Action 2: Submit a finished game run (monotonic bests & +1 gamesPlayed)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'photoURL',
+              'bestScore',
+              'bestLevel',
+              'lastScore',
+              'lastLevel',
+              'gamesPlayed',
+              'updatedAt'
+            ])
+            && incoming().bestScore >= existing().bestScore
+            && incoming().bestLevel >= existing().bestLevel
+            && incoming().gamesPlayed == existing().gamesPlayed + 1
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Owner-Isolated Private User PII Collection
+    // -------------------------------------------------------------------------
+    match /users_private/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isEmailVerified()
+        && isOwner(userId)
+        && isValidPrivateUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isEmailVerified()
+        && isOwner(userId)
+        && isValidPrivateUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email',
+          'displayName',
+          'photoURL',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+  }
+}

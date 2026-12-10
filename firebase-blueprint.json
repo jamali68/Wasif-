@@ -1,0 +1,152 @@
+{
+  "entities": {
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public global leaderboard record for a signed-in player with no PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Authenticated Firebase user ID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerCode": {
+          "type": "string",
+          "description": "Short readable public player code such as WG-A1B2C3.",
+          "minLength": 7,
+          "maxLength": 12,
+          "pattern": "^WG-[A-Z0-9]{4,9}$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name shown on the global leaderboard.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Public HTTPS avatar URL from Google Auth or empty string.",
+          "minLength": 0,
+          "maxLength": 512,
+          "pattern": "^(|https://.*)$"
+        },
+        "bestScore": {
+          "type": "integer",
+          "description": "Highest verified game score achieved by the player."
+        },
+        "bestLevel": {
+          "type": "integer",
+          "description": "Highest stage level reached by the player."
+        },
+        "lastScore": {
+          "type": "integer",
+          "description": "Score from the most recently submitted run."
+        },
+        "lastLevel": {
+          "type": "integer",
+          "description": "Stage level from the most recently submitted run."
+        },
+        "gamesPlayed": {
+          "type": "integer",
+          "description": "Total completed runs synced by the player."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the entry is publicly visible on global rankings."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the leaderboard profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile or run update."
+        }
+      },
+      "required": [
+        "uid",
+        "playerCode",
+        "displayName",
+        "photoURL",
+        "bestScore",
+        "bestLevel",
+        "lastScore",
+        "lastLevel",
+        "gamesPlayed",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PrivateUserProfile": {
+      "title": "PrivateUserProfile",
+      "description": "Owner-only private user account record holding PII such as email.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Authenticated Firebase user ID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified account email address isolated from public reads.",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Account display name.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Account HTTPS avatar URL or empty string.",
+          "minLength": 0,
+          "maxLength": 512,
+          "pattern": "^(|https://.*)$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the private profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest private profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "photoURL",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/leaderboard/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Public non-PII global leaderboard entries ranked by bestScore (Top 100 and paginated up to Top 1000)."
+    },
+    "/users_private/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PrivateUserProfile"
+      },
+      "description": "Owner-isolated private user PII profiles (email) inaccessible to other users."
+    }
+  }
+}
